@@ -261,7 +261,7 @@ Called from main loop at line 575 after all ping probes complete.
 | `_handle_sigterm` | 526 | `(signum, frame)` | Sets `_shutdown_requested = True`. Registered on Linux only (line 532) |
 
 **Cycle structure (lines 557–644):**
-1. Ping all `PROBE_TARGETS` → per-target fields + aggregate `connected`
+1. Ping all `PROBE_TARGETS` → per-target fields + aggregate `connected` (Google or Cloudflare up; gateway excluded)
 2. `measure_tcp_connect()` → `tcp_connect_ms`
 3. `measure_dns()` per nameserver → `dns_resolve_ms_{ns}`
 4. `poll_m6_signal()` → `m6_rsrp`, `m6_rsrq`, `m6_sinr`, `m6_band`
@@ -388,7 +388,7 @@ Stream labels: `{job="towerwatch", host="towerwatch", level="warn"}`. Each log v
 
 | Panel | Type | Metric(s) | Notes |
 |-------|------|-----------|-------|
-| Connection Uptime | stat | `towerwatch_connected` | % of 5-min buckets over range with ≥1 up-sample (lenient to probe/push gaps). Red <95%, yellow 95–99.5%, green ≥99.5% |
+| Connection Uptime | stat | `towerwatch_connected` | Connected readings received as % of readings expected over range; missing readings count as downtime. Red <95%, yellow 95–99.5%, green ≥99.5% |
 | Current Status | stat | `towerwatch_connected` | Live UP/DOWN mapping |
 | Speedtest Health | stat | `towerwatch_speedtest_success` | Last 12h |
 | Google (8.8.8.8) | timeseries | `rtt_avg_google`, `rtt_max_google`, `jitter_google` | Log2 scale |

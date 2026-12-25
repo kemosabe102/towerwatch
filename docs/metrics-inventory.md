@@ -37,7 +37,7 @@ Live count: **74 metrics** on standstill. Legend: 🆕 = added in the last few d
 | `jitter_{target}` | ms | RTT std-dev (RFC 3550) |
 | `pkt_loss_{target}` | % | packet loss |
 | `connected_{target}` | 0/1 | reachable this tick |
-| `connected` | 0/1 | aggregate (any target up) — the uptime signal |
+| `connected` | 0/1 | 1 if Google or Cloudflare answered (the gateway does not count) — the uptime signal |
 
 🆕 RTTs are now clamped at the source (a suspended process / clock jump used to
 emit absurd values like 510000 ms; those are dropped from jitter).
