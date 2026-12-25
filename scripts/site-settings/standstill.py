@@ -1,0 +1,13 @@
+# Non-secret settings for the standstill monitor. scripts/pi-update.sh appends
+# these to the credentials.py already on the Pi, so its secrets never leave it.
+# This repo is public: no keys, passwords or tokens here.
+CARRIER = "verizon"
+CONNECTION_TYPE = "5g_cellular"  # turns on the M6 signal probe
+GATEWAY_IP_OVERRIDE = "10.0.1.1"
+
+# The default speed test moves about 140 MB a run on this link (July 2026).
+# 5 MB each way, four times a day, is about 1.2 GB a month.
+# Upload reads high at this size: part of it is still in the send buffer.
+CLOUDFLARE_THROUGHPUT_MAX_TOTAL_BYTES_OVERRIDE = 5_000_000
+CLOUDFLARE_UPLOAD_MAX_TOTAL_BYTES_OVERRIDE = 5_000_000
+CLOUDFLARE_THROUGHPUT_TESTS_PER_DAY_OVERRIDE = 4
