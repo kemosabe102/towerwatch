@@ -277,6 +277,21 @@ git status    # Commit or stash dirty files first
 
 ---
 
+## Update a Pi with a read-only root
+
+`deploy.sh` installs into the RAM layer on these Pis, so its update is gone after a reboot. Use `scripts/pi-update.sh`:
+
+```bash
+./scripts/pi-update.sh admin@<pi> trial standstill   # a reboot undoes it
+./scripts/pi-update.sh admin@<pi> status             # versions, and whether the M6 answers
+./scripts/pi-update.sh admin@<pi> keep               # save the tested version to the SD card
+./scripts/pi-update.sh admin@<pi> undo               # back to the SD card's version
+```
+
+`trial` sends a wheel, so the Pi needs no internet. It rolls back if no measuring cycle finishes within 3 minutes. Non-secret settings come from `scripts/site-settings/<site>.py`; the Pi keeps its own secrets. If the connection drops, run `status`.
+
+---
+
 ## Emergency: wipe and re-flash
 
 Only if the Pi is unresponsive and physical access is available:
