@@ -56,6 +56,7 @@
     {
       "id": 3,
       "title": "Uptime (24h) — $location_a",
+      "description": "Connected readings received, as a share of the readings expected over the dashboard time range. Missing readings count as downtime. Time before a site's first stored reading is left out. Pick \"so far\" ranges, such as \"Today so far\", not \"Today\", \"This week\" or \"This month\": time still to come would count as down. For a phone session, set the range to the session.",
       "type": "stat",
       "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
       "gridPos": { "h": 4, "w": 12, "x": 0, "y": 4 },
@@ -67,6 +68,7 @@
     {
       "id": 4,
       "title": "Uptime (24h) — $location_b",
+      "description": "Connected readings received, as a share of the readings expected over the dashboard time range. Missing readings count as downtime. Time before a site's first stored reading is left out. Pick \"so far\" ranges, such as \"Today so far\", not \"Today\", \"This week\" or \"This month\": time still to come would count as down. For a phone session, set the range to the session.",
       "type": "stat",
       "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
       "gridPos": { "h": 4, "w": 12, "x": 12, "y": 4 },

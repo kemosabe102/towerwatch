@@ -1,5 +1,6 @@
 """Uptime must read as down when the internet is down, even if the router answers."""
 
+import importlib.util
 import json
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -41,6 +42,31 @@ def test_connected_counts_only_internet_targets(monkeypatch, answering, expected
     assert any_connected is expected
     assert fields["connected"] == int(expected)
     assert fields["connected_gateway"] == int("gateway" in answering)
+
+
+def test_phone_compare_sends_its_interval():
+    """Without it the Uptime panel assumes 60 s and halves a 120 s session."""
+    script = GRAFANA_DIR.parent / "scripts" / "phone_compare.py"
+    spec = importlib.util.spec_from_file_location("phone_compare", script)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    ping = {"rtt_avg": 1, "rtt_min": 1, "rtt_max": 1, "jitter": 0, "pkt_loss": 0, "connected": True}
+
+    lines = module.build_lines(
+        host_tag="phone",
+        carrier="c",
+        conn_type="5g",
+        ts=1700000000,
+        dl_mbps=1.0,
+        dl_bytes=1,
+        ul_mbps=1.0,
+        ul_bytes=1,
+        ping=ping,
+        interval_s=120,
+    )
+
+    assert lines[1].endswith(",connected=1,metric_interval_s=120 1700000000")
 
 
 # Connected readings * seconds per reading / seconds expected. The expected time

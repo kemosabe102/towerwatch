@@ -263,7 +263,7 @@
     {
       "id": 41,
       "title": "Uptime (range %)",
-      "description": "Connected readings received, as a percentage of the readings expected over the dashboard time range. The monitor sends nothing while offline, so a missing reading counts as downtime. A powered-off Pi or a failed send also counts as down. Time before a site's first stored reading is left out. Pick \"Today so far\", not \"Today\": hours still to come would count as down. Do not switch this to avg_over_time: it ignores missing readings and shows 100% during outages.",
+      "description": "Connected readings received, as a percentage of the readings expected over the dashboard time range. The monitor sends nothing while offline, so a missing reading counts as downtime. A powered-off Pi or a failed send also counts as down. Time before a site's first stored reading is left out. Pick \"so far\" ranges, such as \"Today so far\", not \"Today\", \"This week\" or \"This month\": time still to come would count as down. Do not switch this to avg_over_time: it ignores missing readings and shows 100% during outages.",
       "type": "stat",
       "datasource": {
         "type": "prometheus",
