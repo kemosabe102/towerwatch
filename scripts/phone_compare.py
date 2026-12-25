@@ -224,6 +224,7 @@ def build_lines(
     ul_mbps: float,
     ul_bytes: int,
     ping: dict,
+    interval_s: int,
 ) -> list[str]:
     tags = _tags(host_tag, carrier, conn_type)
     m = config.INFLUX_MEASUREMENT
@@ -237,7 +238,7 @@ def build_lines(
         f"rtt_avg_{PING_LABEL}={ping['rtt_avg']},rtt_min_{PING_LABEL}={ping['rtt_min']},"
         f"rtt_max_{PING_LABEL}={ping['rtt_max']},jitter_{PING_LABEL}={ping['jitter']},"
         f"pkt_loss_{PING_LABEL}={ping['pkt_loss']},connected_{PING_LABEL}={1 if ping['connected'] else 0},"
-        f"connected={1 if ping['connected'] else 0} {ts}"
+        f"connected={1 if ping['connected'] else 0},metric_interval_s={interval_s} {ts}"
     )
     return [speedtest, rtt]
 
@@ -298,6 +299,7 @@ def main(argv: list[str] | None = None) -> int:
                 ul_mbps=ul_mbps,
                 ul_bytes=ul_bytes,
                 ping=ping,
+                interval_s=args.interval,
             )
             ok = grafana.push_metrics(lines)
             cell_str = " ".join(f"{k}={v}" for k, v in cell.items()) or "cell=?"

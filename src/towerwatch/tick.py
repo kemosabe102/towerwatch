@@ -318,7 +318,10 @@ def collect_probes(ctx: TickContext) -> tuple[dict, bool]:
     for target_ip, target_label in _config.PROBE_TARGETS:
         ip = gateway_ip if target_label == "gateway" else target_ip
         ping = run_ping(ip)
-        any_connected = any_connected or ping["connected"]
+        # The router answers even when the internet is down, so its reply must
+        # not count as connected; it is still reported as connected_gateway.
+        if target_label != "gateway":
+            any_connected = any_connected or ping["connected"]
         for metric, value in ping.items():
             if metric == "connected":
                 fields[f"connected_{target_label}"] = 1 if value else 0
