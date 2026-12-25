@@ -43,18 +43,35 @@ def test_connected_counts_only_internet_targets(monkeypatch, answering, expected
     assert fields["connected_gateway"] == int("gateway" in answering)
 
 
-@pytest.mark.parametrize(("name", "count"), [("dashboard.json", 1), ("dashboard-compare.json", 2)])
-def test_uptime_panels_count_missing_readings_as_downtime(name, count):
-    """avg_over_time ignores missing readings, so it shows 100% during an outage."""
+# Connected readings * seconds per reading / seconds expected. The expected time
+# is the whole range if the site reported in the 14 days before it (so an outage
+# at the start counts), else the time since its first reading.
+UPTIME_QUERY = (
+    'clamp_max(sum(sum_over_time(towerwatch_connected{host="HOST"}[$__range] offset 2m))'
+    ' * scalar(max(last_over_time(towerwatch_metric_interval_s{host="HOST"}[$__range] offset 2m))'
+    " or vector(60))"
+    " / scalar((vector($__range_s) and on()"
+    ' count(count_over_time(towerwatch_connected{host="HOST"}[14d] offset $__range)))'
+    " or clamp_min(time() - 120 - min(min_over_time("
+    'timestamp(towerwatch_connected{host="HOST"})[$__range:5m] offset 2m)), 60)'
+    " or vector($__range_s))SCALE, CAP) or vector(0)"
+)
+
+
+@pytest.mark.parametrize(
+    ("name", "hosts", "scale", "cap", "unit"),
+    [
+        ("dashboard.json", ["$location"], " * 100", "100", "percent"),
+        ("dashboard-compare.json", ["$location_a", "$location_b"], "", "1", "percentunit"),
+    ],
+)
+def test_uptime_panels_count_missing_readings_as_downtime(name, hosts, scale, cap, unit):
+    """Pin the exact query: a wrong host, scale or fallback still renders a number."""
     dashboard = json.loads((GRAFANA_DIR / name).read_text(encoding="utf-8"))
-    exprs = [
-        target["expr"]
-        for panel in dashboard["panels"]
-        if panel.get("title", "").startswith("Uptime")
-        for target in panel["targets"]
+    panels = [p for p in dashboard["panels"] if p.get("title", "").startswith("Uptime")]
+    expected = [
+        UPTIME_QUERY.replace("HOST", h).replace("SCALE", scale).replace("CAP", cap) for h in hosts
     ]
-    assert len(exprs) == count
-    for expr in exprs:
-        assert "avg_over_time" not in expr
-        assert "sum_over_time(towerwatch_connected" in expr
-        assert "/ $__range_s" in expr
+
+    assert [t["expr"] for p in panels for t in p["targets"]] == expected
+    assert {p["fieldConfig"]["defaults"]["unit"] for p in panels} == {unit}

@@ -60,7 +60,7 @@
       "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
       "gridPos": { "h": 4, "w": 12, "x": 0, "y": 4 },
       "targets": [
-        { "expr": "clamp_max(sum(sum_over_time(towerwatch_connected{host=\"$location_a\"}[$__range] offset 2m)) * scalar(max(last_over_time(towerwatch_metric_interval_s{host=\"$location_a\"}[$__range] offset 2m))) / $__range_s, 1) or vector(0)", "refId": "A" }
+        { "expr": "clamp_max(sum(sum_over_time(towerwatch_connected{host=\"$location_a\"}[$__range] offset 2m)) * scalar(max(last_over_time(towerwatch_metric_interval_s{host=\"$location_a\"}[$__range] offset 2m)) or vector(60)) / scalar((vector($__range_s) and on() count(count_over_time(towerwatch_connected{host=\"$location_a\"}[14d] offset $__range))) or clamp_min(time() - 120 - min(min_over_time(timestamp(towerwatch_connected{host=\"$location_a\"})[$__range:5m] offset 2m)), 60) or vector($__range_s)), 1) or vector(0)", "refId": "A" }
       ],
       "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } }
     },
@@ -71,7 +71,7 @@
       "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
       "gridPos": { "h": 4, "w": 12, "x": 12, "y": 4 },
       "targets": [
-        { "expr": "clamp_max(sum(sum_over_time(towerwatch_connected{host=\"$location_b\"}[$__range] offset 2m)) * scalar(max(last_over_time(towerwatch_metric_interval_s{host=\"$location_b\"}[$__range] offset 2m))) / $__range_s, 1) or vector(0)", "refId": "A" }
+        { "expr": "clamp_max(sum(sum_over_time(towerwatch_connected{host=\"$location_b\"}[$__range] offset 2m)) * scalar(max(last_over_time(towerwatch_metric_interval_s{host=\"$location_b\"}[$__range] offset 2m)) or vector(60)) / scalar((vector($__range_s) and on() count(count_over_time(towerwatch_connected{host=\"$location_b\"}[14d] offset $__range))) or clamp_min(time() - 120 - min(min_over_time(timestamp(towerwatch_connected{host=\"$location_b\"})[$__range:5m] offset 2m)), 60) or vector($__range_s)), 1) or vector(0)", "refId": "A" }
       ],
       "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } }
     },
