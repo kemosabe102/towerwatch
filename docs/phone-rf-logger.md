@@ -94,7 +94,7 @@ The app replicates towerwatch's Grafana push exactly. Source of truth in this re
   the line entirely, never push `0` or `MAX_VALUE`.
 - **Required:** every push includes a plain **`connected=1`** field (mirrors
   `build_lines` in `scripts/phone_compare.py`). Also send
-  **`metric_interval_s`**, the seconds between pushes: the Uptime panels assume 60 without it. Without it `host=standstill-phone` never appears in
+  **`metric_interval_s`**, the seconds between pushes: the Uptime panels assume 60 without it. Without `connected`, `host=standstill-phone` never appears in
   the compare dashboard's `$location_a/$location_b` dropdowns — they're populated by
   `label_values(towerwatch_connected, host)`.
 
