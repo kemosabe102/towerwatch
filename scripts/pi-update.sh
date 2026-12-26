@@ -94,11 +94,17 @@ if [[ "${1:-}" == "--on-pi" ]]; then
                 return 1
             fi
         fi
+        # pip refuses to update over a half-copied dist-info, so move it in whole.
+        mkdir -p "$backup/info" || return 1
+        for info in "$from"/towerwatch-*.dist-info; do
+            [[ ! -d "$info" ]] || cp -a "$info" "$backup/info/" || return 1
+        done
+        sync
         for info in "$to"/towerwatch-*.dist-info; do
             [[ ! -d "$info" ]] || mv "$info" "$backup/" || return 1
         done
-        for info in "$from"/towerwatch-*.dist-info; do
-            [[ ! -d "$info" ]] || cp -a "$info" "$to/" || return 1
+        for info in "$backup/info"/towerwatch-*.dist-info; do
+            [[ ! -d "$info" ]] || mv "$info" "$to/" || return 1
         done
         sync
     }
@@ -151,6 +157,7 @@ PYEOF
         install -o towerwatch -g towerwatch -m 640 "$CREDS" "$PKG/credentials.py"
         install -m 644 "$STAGE/_version.txt" "$PKG/_version.txt"
         chown -R towerwatch:towerwatch "$SITE"/towerwatch "$SITE"/towerwatch-*.dist-info
+        echo "Installed $(version "$PKG"). Waiting for its first full cycle; not finished yet."
         if ! restart_and_check; then
             journalctl -u towerwatch --no-pager -n 30 || true
             undo

@@ -19,7 +19,10 @@ STUBS = {
     "mount": 'echo "mount $*" >>"$FAKE_LOG"',
     # A broken package stays "active" but never finishes a cycle. The old process
     # (any query not limited to PID 200) always logs a late one.
-    "systemctl": '[ "$1" != show ] || echo 200',
+    # A crashing package gets a new PID each time systemd is asked.
+    "systemctl": '''[ "$1" = show ] || exit 0
+if grep -q crashes "$FAKE_PKG/__init__.py" && [ -e "$TW_STATE/asked" ]; then echo 201; else echo 200; fi
+touch "$TW_STATE/asked"''',
     "journalctl": """case "$*" in
 *_PID=200*) grep -q broken "$FAKE_PKG/__init__.py" || echo "Cycle t=2 connected=1" ;;
 *) echo "Cycle t=1 connected=1" ;;
@@ -155,8 +158,9 @@ def test_second_trial_replaces_the_settings_block(pi):
     assert creds.count("CONNECTION_TYPE") == 1 and "lte_cellular" in creds
 
 
-def test_version_that_does_not_run_is_rolled_back(pi):
-    pi.stage_update(body="# broken\n")
+@pytest.mark.parametrize("fault", ["broken", "crashes"])  # no cycle; dies after one
+def test_version_that_does_not_run_is_rolled_back(pi, fault):
+    pi.stage_update(body=f"# {fault}\n")
     result = pi.run("trial")
 
     assert result.returncode != 0
@@ -178,7 +182,9 @@ def test_keep_saves_to_the_sd_card_with_a_backup(pi):
     assert result.returncode == 0, result.stderr
     assert pi.version(pi.sd_pkg) == "new2222"
     assert (pi.sd_pkg / "credentials.py").read_text().startswith(SECRET)
-    assert len(list(pi.sd_pkg.parent.glob("towerwatch-*.dist-info"))) == 1
+    infos = list(pi.sd_pkg.parent.glob("towerwatch-*.dist-info"))
+    assert [i.name for i in infos] == ["towerwatch-0.1.0.dist-info"]
+    assert (infos[0] / "RECORD").exists()
     backups = list(Path(f"{pi.lower}{pi.install}").glob("backups/*-keep/towerwatch"))
     assert [pi.version(b) for b in backups] == ["old1111"]
     calls = pi.log.read_text().splitlines()
