@@ -284,11 +284,11 @@ git status    # Commit or stash dirty files first
 ```bash
 ./scripts/pi-update.sh admin@<pi> trial standstill   # a reboot undoes it
 ./scripts/pi-update.sh admin@<pi> status             # versions, and whether the M6 answers
-./scripts/pi-update.sh admin@<pi> keep               # save the tested version to the SD card
+./scripts/pi-update.sh admin@<pi> keep               # save the version that passed its trial
 ./scripts/pi-update.sh admin@<pi> undo               # back to the SD card's version
 ```
 
-`trial` sends a wheel, so the Pi needs no internet. It rolls back if no measuring cycle finishes within 3 minutes. Non-secret settings come from `scripts/site-settings/<site>.py`; the Pi keeps its own secrets. If the connection drops, run `status`.
+`trial` sends a wheel, so the Pi needs no internet. It rolls back if no measuring cycle finishes within 3 minutes. Non-secret settings come from `scripts/site-settings/<site>.py`; the Pi keeps its own secrets. `keep` refuses anything that has not passed a trial since the last reboot. If the connection drops, run `status`: it shows how each change ended.
 
 ---
 

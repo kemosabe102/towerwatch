@@ -9,17 +9,27 @@ from pathlib import Path
 
 import pytest
 
+fcntl = pytest.importorskip("fcntl", reason="bash script for the Pi")
+
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "pi-update.sh"
 SECRET = 'GRAFANA_KEY = "do-not-touch"\n'
-
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="bash script for the Pi")
 
 STUBS = {
     "findmnt": "echo ${FAKE_FS:-overlay}",
     "mount": 'echo "mount $*" >>"$FAKE_LOG"',
-    # The service "works" unless the installed package is marked broken.
-    "systemctl": '[ "$1" != is-active ] || ! grep -q broken "$FAKE_PKG/__init__.py"',
-    "journalctl": 'grep -q broken "$FAKE_PKG/__init__.py" || echo "Cycle t=1 connected=1"',
+    # A broken package stays "active" but never finishes a cycle. The old process
+    # (any query not limited to PID 200) always logs a late one.
+    "systemctl": '[ "$1" != show ] || echo 200',
+    "journalctl": """case "$*" in
+*_PID=200*) grep -q broken "$FAKE_PKG/__init__.py" || echo "Cycle t=2 connected=1" ;;
+*) echo "Cycle t=1 connected=1" ;;
+esac""",
+    # GNU mv 9.5+ has --exchange; the CI and Mac ones may not. FAKE_CUT stops right
+    # after the swap, as a power cut would.
+    "mv": """if [ "$2" = --exchange ]; then
+/bin/mv "$3" "$3.tmp" && /bin/mv "$4" "$3" && /bin/mv "$3.tmp" "$4"
+[ -z "$FAKE_CUT" ] || kill -9 $PPID
+else exec /bin/mv "$@"; fi""",
     "chown": "true",
     "sync": "true",
     # install -o U -g G -m MODE SRC DST, minus the ownership
@@ -51,11 +61,18 @@ class FakePi:
     def __init__(self, tmp_path: Path, venv: Path):
         self.install = tmp_path / "opt"
         self.lower = tmp_path / "lower"
+        self.state = tmp_path / "state"
         self.log = tmp_path / "calls"
         self.log.touch()
         self.install.mkdir()
-        shutil.copytree(venv, self.install / ".venv", symlinks=True)
+        # pip is large and never changes here: link it instead of copying it.
+        no_pip = shutil.ignore_patterns("pip*")
+        shutil.copytree(venv / "lib", self.install / ".venv" / "lib", ignore=no_pip)
+        shutil.copytree(venv / "bin", self.install / ".venv" / "bin", symlinks=True)
+        shutil.copy(venv / "pyvenv.cfg", self.install / ".venv")
         site = next((self.install / ".venv" / "lib").glob("python*/site-packages"))
+        for item in next((venv / "lib").glob("python*/site-packages")).glob("pip*"):
+            (site / item.name).symlink_to(item)
         self.pkg = site / "towerwatch"
         self.pkg.mkdir()
         (self.pkg / "__init__.py").write_text("# old\n")
@@ -67,7 +84,7 @@ class FakePi:
         files = ("towerwatch/__init__.py", f"{info.name}/METADATA", f"{info.name}/RECORD")
         (info / "RECORD").write_text("".join(f"{f},,\n" for f in files))
         self.sd_pkg = Path(f"{self.lower}{self.pkg}")
-        shutil.copytree(site, self.sd_pkg.parent)
+        shutil.copytree(site, self.sd_pkg.parent, ignore=no_pip)
         self.stage = tmp_path / "stage"
         self.stage.mkdir()
         self.bin = tmp_path / "bin"
@@ -94,7 +111,9 @@ class FakePi:
                 "PATH": f"{self.bin}:{os.environ['PATH']}",
                 "TW_INSTALL_DIR": str(self.install),
                 "TW_LOWER": str(self.lower),
+                "TW_STATE": str(self.state),
                 "TW_CHECK_S": "1",
+                "TW_POLL_S": "0.2",
                 "FAKE_PKG": str(self.pkg),
                 "FAKE_LOG": str(self.log),
                 **env,
@@ -166,6 +185,51 @@ def test_keep_saves_to_the_sd_card_with_a_backup(pi):
     assert calls == [f"mount -o remount,rw {pi.lower}", f"mount -o remount,ro {pi.lower}"]
 
 
+def test_keep_refuses_anything_that_did_not_pass_a_trial(pi):
+    never_tried = pi.run("keep")
+    pi.stage_update()
+    pi.run("trial")
+    (pi.pkg / "__init__.py").write_text("# edited after the trial\n")
+    edited = pi.run("keep")
+    pi.stage_update(settings="CONNECTION_TYPE = \n")
+    pi.run("trial")  # a failed trial also withdraws the earlier pass
+    failed = pi.run("keep")
+
+    assert "no trial has passed" in never_tried.stderr
+    assert "changed since the trial" in edited.stderr
+    assert "no trial has passed" in failed.stderr
+    assert pi.version(pi.sd_pkg) == "old1111"
+    assert pi.log.read_text() == ""  # the SD card was never made writable
+
+
+def test_keep_repairs_an_sd_card_with_no_package(pi):
+    pi.stage_update()
+    pi.run("trial")
+    shutil.rmtree(pi.sd_pkg)
+    result = pi.run("keep")
+    assert result.returncode == 0, result.stderr
+    assert pi.version(pi.sd_pkg) == "new2222"
+
+
+def test_power_cut_during_keep_leaves_a_whole_package(pi):
+    pi.stage_update()
+    pi.run("trial")
+    assert pi.run("keep", FAKE_CUT="1").returncode != 0
+    assert pi.version(pi.sd_pkg) == "new2222"
+    assert (pi.sd_pkg / "credentials.py").read_text().startswith(SECRET)
+
+
+@pytest.mark.parametrize("action", ["trial", "keep", "undo"])
+def test_only_one_change_runs_at_a_time(pi, action):
+    pi.stage_update()
+    pi.state.mkdir()
+    with (pi.state / "lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        result = pi.run(action)
+    assert result.returncode != 0 and "another update is running" in result.stderr
+    assert pi.version(pi.pkg) == "old1111"
+
+
 def test_undo_restores_the_sd_card_version(pi):
     pi.stage_update()
     pi.run("trial")
@@ -181,7 +245,7 @@ def test_refuses_a_pi_without_an_overlay(pi):
     assert pi.version(pi.pkg) == "old1111"
 
 
-def test_site_settings_limit_speed_test_data():
+def test_site_settings_keep_the_speed_test_small_but_readable():
     """This link is metered: the default speed test moves about 140 MB a run."""
     path = SCRIPT.parent / "site-settings" / "standstill.py"
     settings: dict = {}
@@ -190,5 +254,7 @@ def test_site_settings_limit_speed_test_data():
         settings["CLOUDFLARE_THROUGHPUT_MAX_TOTAL_BYTES_OVERRIDE"]
         + settings["CLOUDFLARE_UPLOAD_MAX_TOTAL_BYTES_OVERRIDE"]
     )
+    # A 1.5 s warm-up is discarded, so 50 Mbps needs more than 9.4 MB to register.
+    assert settings["CLOUDFLARE_THROUGHPUT_MAX_TOTAL_BYTES_OVERRIDE"] >= 10_000_000
     monthly = per_run * settings["CLOUDFLARE_THROUGHPUT_TESTS_PER_DAY_OVERRIDE"] * 30
     assert monthly <= 1_500_000_000

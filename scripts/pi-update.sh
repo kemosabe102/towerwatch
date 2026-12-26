@@ -5,7 +5,7 @@
 # disappears at the next reboot. This script makes that a feature:
 #
 #   trial   install into the RAM layer and restart. A reboot undoes it.
-#   keep    copy the running, tested version to the SD card.
+#   keep    copy the version that passed its trial to the SD card.
 #   undo    put the SD card's version back without a reboot.
 #   status  show both versions and whether the M6 answers.
 #
@@ -27,26 +27,45 @@ if [[ "${1:-}" == "--on-pi" ]]; then
     PY="$INSTALL_DIR/.venv/bin/python"
     SITE="$(ls -d "$INSTALL_DIR"/.venv/lib/python*/site-packages | head -1)"
     PKG="$SITE/towerwatch"
+    # In RAM, so a reboot clears it along with the trial it describes.
+    STATE="${TW_STATE:-/run/towerwatch-update}"
+    TESTED="$STATE/tested" # fingerprint of the version that passed its trial
 
     die() { echo "ERROR: $*" >&2; exit 1; }
     version() { cat "$1/_version.txt" 2>/dev/null || echo "unknown"; }
 
+    fingerprint() {
+        (cd "$1" && find . -type f -not -path '*/__pycache__/*' -exec cksum {} + | sort -k 3)
+    }
+
     [[ -d "$PKG" ]] || die "no towerwatch install in $SITE"
-    [[ "$(findmnt -no FSTYPE /)" == overlay && -d "$LOWER$PKG" ]] ||
+    [[ "$(findmnt -no FSTYPE /)" == overlay && -d "$LOWER$SITE" ]] ||
         die "root is not an overlay with its SD card at $LOWER; use scripts/deploy.sh"
 
-    # Healthy means a full measuring cycle finished, not only that it started.
+    mkdir -p -m 700 "$STATE"
+    if [[ "$ACTION" != status ]]; then
+        # One change at a time. The lock lasts as long as this shell holds fd 9.
+        exec 9>"$STATE/lock"
+        "$PY" -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null ||
+            die "another update is running; see 'status'"
+    fi
+
+    # Healthy means the process started here finished a full measuring cycle.
+    # The old process can log one more cycle while it stops, so match on the PID.
+    # A crash gets a new PID from systemd and so never passes.
     restart_and_check() {
-        local since deadline
+        local since deadline pid
         since="$(date '+%Y-%m-%d %H:%M:%S')"
         systemctl restart towerwatch || return 1
+        pid="$(systemctl show -p MainPID --value towerwatch)"
+        [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
         deadline=$((SECONDS + ${TW_CHECK_S:-180}))
         while ((SECONDS < deadline)); do
-            if journalctl -u towerwatch --since "$since" --no-pager -o cat | grep -q '[C]ycle t='; then
-                systemctl is-active --quiet towerwatch
+            if journalctl "_PID=$pid" --since "$since" --no-pager -o cat | grep '[C]ycle t=' >/dev/null; then
+                [[ "$(systemctl show -p MainPID --value towerwatch)" == "$pid" ]]
                 return
             fi
-            sleep 3
+            sleep "${TW_POLL_S:-3}"
         done
         echo "no measuring cycle finished in time" >&2
         return 1
@@ -54,16 +73,26 @@ if [[ "${1:-}" == "--on-pi" ]]; then
 
     # Replace the package in site-packages $2 with the one in $1. The new copy
     # is complete and flushed before the swap. The old one is kept in $3.
+    # $4 is "atomic" for the SD card: a power cut then leaves the old package or
+    # the new one, never neither. The RAM layer cannot do that swap across layers.
     # Callers test the result, which turns off set -e in here: check each step.
     copy_package() {
-        local from="$1" to="$2" backup="$3" info
+        local from="$1" to="$2" backup="$3" swap="${4:-}" info
         mkdir -p "$backup" || return 1
         cp -a "$from/towerwatch" "$backup/incoming" || return 1
         sync
-        mv "$to/towerwatch" "$backup/towerwatch" || return 1
-        if ! mv "$backup/incoming" "$to/towerwatch"; then
-            mv "$backup/towerwatch" "$to/towerwatch"
-            return 1
+        if [[ ! -d "$to/towerwatch" ]]; then
+            mv "$backup/incoming" "$to/towerwatch" || return 1
+        elif [[ "$swap" == atomic ]]; then
+            mv -T --exchange "$backup/incoming" "$to/towerwatch" || return 1
+            sync
+            mv "$backup/incoming" "$backup/towerwatch" || return 1
+        else
+            mv "$to/towerwatch" "$backup/towerwatch" || return 1
+            if ! mv "$backup/incoming" "$to/towerwatch"; then
+                mv "$backup/towerwatch" "$to/towerwatch"
+                return 1
+            fi
         fi
         for info in "$to"/towerwatch-*.dist-info; do
             [[ ! -d "$info" ]] || mv "$info" "$backup/" || return 1
@@ -76,6 +105,8 @@ if [[ "${1:-}" == "--on-pi" ]]; then
     BACKUP="$INSTALL_DIR/backups/$(date +%Y%m%d-%H%M%S)-$ACTION"
 
     undo() {
+        rm -f "$TESTED"
+        [[ -d "$LOWER$PKG" ]] || die "the SD card has no version to go back to"
         copy_package "$LOWER$SITE" "$SITE" "$BACKUP" || die "could not restore; reboot the Pi to undo"
         restart_and_check || die "the SD card's version did not start either; reboot the Pi"
     }
@@ -92,8 +123,12 @@ from towerwatch.probes.m6 import poll_m6_signal
 f = poll_m6_signal()
 print(f"M6 check:  {len(f)} fields from {config.GATEWAY_IP},", {k: f[k] for k in ("m6_rsrp", "m6_sinr") if k in f})
 PYEOF
+        for log in "$STATE"/*.log; do
+            [[ ! -f "$log" ]] || { echo "--- ${log##*/}"; tail -n 5 "$log"; }
+        done
         ;;
     trial)
+        rm -f "$TESTED"
         [[ -d "$STAGE" ]] || die "no staged files"
         WAS="$(version "$PKG")"
         CREDS="$(mktemp)"
@@ -121,13 +156,17 @@ PYEOF
             undo
             die "the new version did not start; $WAS is running again"
         fi
+        fingerprint "$PKG" >"$TESTED"
         echo "TRIAL OK: $WAS -> $(version "$PKG"). A reboot undoes this. 'keep' makes it permanent."
         ;;
     keep)
         systemctl is-active --quiet towerwatch || die "towerwatch is not running; nothing was saved"
+        [[ -s "$TESTED" ]] || die "no trial has passed since the last reboot; nothing was saved"
+        [[ "$(fingerprint "$PKG")" == "$(<"$TESTED")" ]] ||
+            die "the installed files changed since the trial; nothing was saved"
         mount -o remount,rw "$LOWER"
         copied=0
-        copy_package "$SITE" "$LOWER$SITE" "$LOWER$BACKUP" && copied=1
+        copy_package "$SITE" "$LOWER$SITE" "$LOWER$BACKUP" atomic && copied=1
         mount -o remount,ro "$LOWER" ||
             echo "WARNING: the SD card is still writable until the next reboot"
         [[ "$copied" == 1 ]] || die "copy failed; check 'status' before any reboot"
@@ -176,8 +215,12 @@ REMOTE_DIR="/tmp/towerwatch-update-$$"
 ssh "$PI_HOST" "mkdir -m 700 $REMOTE_DIR"
 scp -q "$LOCAL"/* "$PI_HOST:$REMOTE_DIR/"
 # Runs as its own unit writing to a file, so a dropped connection cannot stop
-# it half-way. After a drop, run 'status' to see where it ended.
-ssh "$PI_HOST" "sudo -n systemd-run --quiet --collect --wait \
-    -p StandardOutput=append:$REMOTE_DIR/log -p StandardError=append:$REMOTE_DIR/log \
+# it half-way. The log of a change stays on the Pi until a reboot, and 'status'
+# shows how each one ended.
+LOG="$REMOTE_DIR/log"
+[[ "$ACTION" == status ]] || LOG="/run/towerwatch-update/$(date +%Y%m%d-%H%M%S)-$ACTION.log"
+ssh "$PI_HOST" "sudo -n mkdir -p -m 700 /run/towerwatch-update; \
+    sudo -n systemd-run --quiet --collect --wait \
+    -p StandardOutput=append:$LOG -p StandardError=append:$LOG \
     /bin/bash $REMOTE_DIR/pi-update.sh --on-pi $ACTION $REMOTE_DIR; rc=\$?; \
-    sudo -n cat $REMOTE_DIR/log; sudo -n rm -f $REMOTE_DIR/*; rmdir $REMOTE_DIR; exit \$rc"
+    sudo -n cat $LOG; sudo -n rm -f $REMOTE_DIR/*; rmdir $REMOTE_DIR; exit \$rc"
